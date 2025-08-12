@@ -5,7 +5,7 @@ import { useRouter, useParams } from 'next/navigation';
 import Link from 'next/link';
 import { useAuth } from '@/contexts/AuthContext';
 import Button from '@/components/ui/Button';
-import { leadsAPI } from '@/lib/api';
+import { leadsAPI, outreachAPI } from '@/lib/api';
 import { 
   ArrowLeft, 
   Edit, 
@@ -27,7 +27,10 @@ import {
   Clock,
   ExternalLink,
   Flag,
-  Activity
+  Activity,
+  Send,
+  Bot,
+  RefreshCw
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -80,6 +83,21 @@ interface Lead {
     createdAt: string;
     data?: any;
   }>;
+  outreachLogs?: Array<{
+    id: string;
+    type: string;
+    channel: string;
+    subject?: string;
+    message: string;
+    status: string;
+    sentAt?: string;
+    deliveredAt?: string;
+    openedAt?: string;
+    clickedAt?: string;
+    repliedAt?: string;
+    error?: string;
+    createdAt: string;
+  }>;
 }
 
 export default function LeadDetailPage() {
@@ -89,6 +107,15 @@ export default function LeadDetailPage() {
   const [lead, setLead] = useState<Lead | null>(null);
   const [loading, setLoading] = useState(true);
   const [enrichLoading, setEnrichLoading] = useState(false);
+  
+  // Email generation states
+  const [emailContent, setEmailContent] = useState<{ subject: string; message: string } | null>(null);
+  const [emailGenerating, setEmailGenerating] = useState(false);
+  const [emailSending, setEmailSending] = useState(false);
+  const [emailType, setEmailType] = useState<'initial_contact' | 'follow_up' | 'custom'>('initial_contact');
+  const [customPrompt, setCustomPrompt] = useState('');
+  const [outreachLogs, setOutreachLogs] = useState<any[]>([]);
+  const [outreachLoading, setOutreachLoading] = useState(false);
 
   const leadId = params.id as string;
 
@@ -106,12 +133,28 @@ export default function LeadDetailPage() {
     try {
       const response = await leadsAPI.getById(leadId);
       setLead(response.data);
+      // Also fetch outreach logs when lead is loaded
+      fetchOutreachLogs();
     } catch (error) {
       console.error('Failed to fetch lead:', error);
       toast.error('Lead not found');
       router.push('/leads');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const fetchOutreachLogs = async () => {
+    if (!leadId) return;
+    
+    setOutreachLoading(true);
+    try {
+      const response = await outreachAPI.getOutreachLogs(leadId);
+      setOutreachLogs(response.data);
+    } catch (error) {
+      console.error('Failed to fetch outreach logs:', error);
+    } finally {
+      setOutreachLoading(false);
     }
   };
 
@@ -125,7 +168,7 @@ export default function LeadDetailPage() {
         toast.success('Lead enriched successfully!');
         fetchLead(); // Refresh lead data
       } else {
-        toast.warning('Enrichment failed or no new data found');
+        toast.error('Enrichment failed or no new data found');
       }
     } catch (error: any) {
       console.error('Enrichment error:', error);
@@ -149,6 +192,58 @@ export default function LeadDetailPage() {
     } catch (error: any) {
       console.error('Delete error:', error);
       toast.error(error.response?.data?.message || 'Failed to delete lead');
+    }
+  };
+
+  const handleGenerateEmail = async () => {
+    if (!lead) return;
+
+    setEmailGenerating(true);
+    try {
+      const response = await outreachAPI.generateEmail(lead.id, {
+        emailType: emailType,
+        customPrompt: emailType === 'custom' ? customPrompt : undefined,
+      });
+      
+      setEmailContent(response.data);
+      toast.success('Email generated successfully!');
+    } catch (error: any) {
+      console.error('Email generation error:', error);
+      toast.error(error.response?.data?.message || 'Failed to generate email');
+    } finally {
+      setEmailGenerating(false);
+    }
+  };
+
+  const handleSendEmail = async () => {
+    if (!lead || !emailContent || !lead.email) return;
+
+    if (!confirm('Are you sure you want to send this email?')) {
+      return;
+    }
+
+    setEmailSending(true);
+    try {
+      const response = await outreachAPI.sendEmail(lead.id, {
+        subject: emailContent.subject,
+        message: emailContent.message,
+        to: lead.email,
+      });
+
+      if (response.data.success) {
+        toast.success('Email sent successfully!');
+        setEmailContent(null);
+        // Refresh lead data and outreach logs
+        fetchLead();
+        fetchOutreachLogs();
+      } else {
+        toast.error(response.data.message || 'Failed to send email');
+      }
+    } catch (error: any) {
+      console.error('Email sending error:', error);
+      toast.error(error.response?.data?.message || 'Failed to send email');
+    } finally {
+      setEmailSending(false);
     }
   };
 
@@ -181,7 +276,7 @@ export default function LeadDetailPage() {
   return (
     <div className="min-h-screen bg-gray-50 text-black">
       {/* Header */}
-      <header className="bg-white shadow-sm border-b">
+      <header className="sticky top-0 z-50 bg-white shadow-sm border-b">
         <div className="container mx-auto px-4 py-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-4">
@@ -216,6 +311,7 @@ export default function LeadDetailPage() {
                 <Sparkles className="w-4 h-4 mr-2" />
                 {enrichLoading ? 'Enriching...' : 'Enrich'}
               </Button>
+
               <Link href={`/leads/${lead.id}/edit`}>
                 <Button variant="outline" size="sm">
                   <Edit className="w-4 h-4 mr-2" />
@@ -517,6 +613,279 @@ export default function LeadDetailPage() {
                 </div>
               </div>
             )}
+
+            {/* Email Composer */}
+            {lead.email && (
+              <div className="bg-white rounded-lg shadow-sm p-6 border-2 border-blue-100">
+                <h2 className="text-lg font-semibold mb-4 flex items-center">
+                  <Bot className="w-5 h-5 mr-2 text-blue-600" />
+                  Email Composer
+                </h2>
+                
+                {/* Email Type Selection */}
+                <div className="mb-4">
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    Email Type
+                  </label>
+                  <div className="flex gap-2 mb-3">
+                    <button
+                      onClick={() => setEmailType('initial_contact')}
+                      className={`px-3 py-2 rounded-md text-sm font-medium transition-colors ${
+                        emailType === 'initial_contact'
+                          ? 'bg-blue-100 text-blue-800 border border-blue-300'
+                          : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                      }`}
+                    >
+                      Initial Contact
+                    </button>
+                    <button
+                      onClick={() => setEmailType('follow_up')}
+                      className={`px-3 py-2 rounded-md text-sm font-medium transition-colors ${
+                        emailType === 'follow_up'
+                          ? 'bg-blue-100 text-blue-800 border border-blue-300'
+                          : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                      }`}
+                    >
+                      Follow Up
+                    </button>
+                    <button
+                      onClick={() => setEmailType('custom')}
+                      className={`px-3 py-2 rounded-md text-sm font-medium transition-colors ${
+                        emailType === 'custom'
+                          ? 'bg-blue-100 text-blue-800 border border-blue-300'
+                          : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                      }`}
+                    >
+                      Custom
+                    </button>
+                  </div>
+                  
+                  {emailType === 'custom' && (
+                    <textarea
+                      value={customPrompt}
+                      onChange={(e) => setCustomPrompt(e.target.value)}
+                      placeholder="Enter your custom prompt for email generation..."
+                      className="w-full p-3 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent mb-3"
+                      rows={3}
+                    />
+                  )}
+                </div>
+
+                {/* Generate Button */}
+                <div className="mb-4">
+                  <Button
+                    onClick={handleGenerateEmail}
+                    disabled={emailGenerating}
+                    className="bg-blue-600 hover:bg-blue-700 text-white"
+                  >
+                    {emailGenerating ? (
+                      <>
+                        <RefreshCw className="w-4 h-4 mr-2 animate-spin" />
+                        Generating...
+                      </>
+                    ) : (
+                      <>
+                        <Bot className="w-4 h-4 mr-2" />
+                        Generate Email
+                      </>
+                    )}
+                  </Button>
+                </div>
+
+                {/* Email Editor */}
+                <div className="space-y-4">
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      To:
+                    </label>
+                    <input
+                      type="email"
+                      value={lead.email}
+                      disabled
+                      className="w-full p-3 border border-gray-300 rounded-md bg-gray-50 text-gray-600"
+                    />
+                  </div>
+                  
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      Subject:
+                    </label>
+                    <input
+                      type="text"
+                      value={emailContent?.subject || ''}
+                      onChange={(e) => setEmailContent(prev => prev ? { ...prev, subject: e.target.value } : { subject: e.target.value, message: '' })}
+                      placeholder="Enter email subject..."
+                      className="w-full p-3 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                    />
+                  </div>
+                  
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      Message:
+                    </label>
+                    <textarea
+                      value={emailContent?.message || ''}
+                      onChange={(e) => setEmailContent(prev => prev ? { ...prev, message: e.target.value } : { subject: '', message: e.target.value })}
+                      placeholder="Write your email message here or generate one using AI..."
+                      className="w-full p-4 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono text-sm"
+                      rows={12}
+                      style={{ lineHeight: '1.5', resize: 'vertical' }}
+                    />
+                  </div>
+
+                  {/* Action Buttons */}
+                  <div className="flex gap-3 pt-2">
+                    <Button
+                      onClick={handleSendEmail}
+                      disabled={emailSending || !emailContent?.subject || !emailContent?.message}
+                      className="bg-green-600 hover:bg-green-700 text-white"
+                    >
+                      {emailSending ? (
+                        <>
+                          <RefreshCw className="w-4 h-4 mr-2 animate-spin" />
+                          Sending...
+                        </>
+                      ) : (
+                        <>
+                          <Send className="w-4 h-4 mr-2" />
+                          Send Email
+                        </>
+                      )}
+                    </Button>
+                    
+                    <Button
+                      onClick={() => setEmailContent(null)}
+                      variant="outline"
+                      disabled={!emailContent}
+                    >
+                      Clear
+                    </Button>
+
+                    <Button
+                      onClick={() => setEmailContent({ 
+                        subject: `Quick question about ${lead.company || 'your business'}`,
+                        message: `Hi ${lead.firstName || 'there'},\n\nI hope this email finds you well.\n\nBest regards,\n[Your Name]`
+                      })}
+                      variant="outline"
+                    >
+                      Template
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Email Outreach History */}
+            <div className="bg-white rounded-lg shadow-sm p-6">
+              <h2 className="text-lg font-semibold mb-4 flex items-center">
+                <Mail className="w-5 h-5 mr-2 text-blue-600" />
+                Email Outreach History
+                {outreachLoading && (
+                  <RefreshCw className="w-4 h-4 ml-2 animate-spin text-gray-400" />
+                )}
+              </h2>
+              
+              {outreachLogs.length === 0 ? (
+                <div className="text-center py-8 text-gray-500">
+                  <Mail className="w-12 h-12 mx-auto mb-3 text-gray-300" />
+                  <p>No emails sent yet</p>
+                  <p className="text-sm">Use the Email Composer above to send your first email</p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {outreachLogs.map((log) => (
+                    <div 
+                      key={log.id}
+                      className="border border-gray-200 rounded-lg p-4 hover:bg-gray-50 transition-colors"
+                    >
+                      <div className="flex items-start justify-between mb-3">
+                        <div className="flex-1">
+                          <div className="flex items-center gap-2 mb-1">
+                            <Mail className="w-4 h-4 text-blue-600" />
+                            <span className="font-medium text-gray-900">
+                              {log.subject || 'No Subject'}
+                            </span>
+                            <span 
+                              className={`px-2 py-1 rounded-full text-xs font-medium ${
+                                log.status === 'SENT' 
+                                  ? 'bg-green-100 text-green-800'
+                                  : log.status === 'FAILED'
+                                  ? 'bg-red-100 text-red-800'
+                                  : 'bg-gray-100 text-gray-800'
+                              }`}
+                            >
+                              {log.status}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-4 text-sm text-gray-600 mb-2">
+                            <div className="flex items-center gap-1">
+                              <Calendar className="w-3 h-3" />
+                              <span>
+                                {log.sentAt 
+                                  ? new Date(log.sentAt).toLocaleString()
+                                  : new Date(log.createdAt).toLocaleString()
+                                }
+                              </span>
+                            </div>
+                            <span className="capitalize">{log.type.replace('_', ' ')}</span>
+                            <span className="uppercase">{log.channel}</span>
+                          </div>
+                        </div>
+                      </div>
+                      
+                      {log.message && (
+                        <div className="bg-gray-50 rounded-md p-3 text-sm">
+                          <p className="text-gray-700 whitespace-pre-wrap line-clamp-3">
+                            {log.message.length > 200 
+                              ? `${log.message.substring(0, 200)}...` 
+                              : log.message
+                            }
+                          </p>
+                        </div>
+                      )}
+                      
+                      {log.error && (
+                        <div className="mt-3 bg-red-50 border border-red-200 rounded-md p-3">
+                          <p className="text-red-700 text-sm">
+                            <strong>Error:</strong> {log.error}
+                          </p>
+                        </div>
+                      )}
+                      
+                      {/* Email tracking info if available */}
+                      {(log.deliveredAt || log.openedAt || log.clickedAt || log.repliedAt) && (
+                        <div className="mt-3 flex gap-4 text-xs text-gray-600">
+                          {log.deliveredAt && (
+                            <div className="flex items-center gap-1">
+                              <CheckCircle className="w-3 h-3 text-green-600" />
+                              <span>Delivered: {new Date(log.deliveredAt).toLocaleString()}</span>
+                            </div>
+                          )}
+                          {log.openedAt && (
+                            <div className="flex items-center gap-1">
+                              <Mail className="w-3 h-3 text-blue-600" />
+                              <span>Opened: {new Date(log.openedAt).toLocaleString()}</span>
+                            </div>
+                          )}
+                          {log.clickedAt && (
+                            <div className="flex items-center gap-1">
+                              <ExternalLink className="w-3 h-3 text-purple-600" />
+                              <span>Clicked: {new Date(log.clickedAt).toLocaleString()}</span>
+                            </div>
+                          )}
+                          {log.repliedAt && (
+                            <div className="flex items-center gap-1">
+                              <CheckCircle className="w-3 h-3 text-green-600" />
+                              <span>Replied: {new Date(log.repliedAt).toLocaleString()}</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Sidebar */}

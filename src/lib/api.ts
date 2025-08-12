@@ -65,3 +65,13 @@ export const leadsAPI = {
   getStats: () => api.get('/leads/stats'),
   export: () => api.get('/leads/export'),
 };
+
+// Outreach API
+export const outreachAPI = {
+  generateEmail: (leadId: string, data: { emailType?: string; customPrompt?: string }) =>
+    api.post(`/outreach/generate-email/${leadId}`, data),
+  sendEmail: (leadId: string, data: { subject: string; message: string; to: string }) =>
+    api.post(`/outreach/send-email/${leadId}`, data),
+  getOutreachLogs: (leadId: string) =>
+    api.get(`/outreach/logs/${leadId}`),
+};
