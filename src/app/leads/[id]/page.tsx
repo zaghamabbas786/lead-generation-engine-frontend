@@ -5,6 +5,7 @@ import { useRouter, useParams } from 'next/navigation';
 import Link from 'next/link';
 import { useAuth } from '@/contexts/AuthContext';
 import Button from '@/components/ui/Button';
+import ConfirmationModal from '@/components/ui/ConfirmationModal';
 import { leadsAPI, outreachAPI } from '@/lib/api';
 import { 
   ArrowLeft, 
@@ -116,6 +117,10 @@ export default function LeadDetailPage() {
   const [customPrompt, setCustomPrompt] = useState('');
   const [outreachLogs, setOutreachLogs] = useState<any[]>([]);
   const [outreachLoading, setOutreachLoading] = useState(false);
+  
+  // Modal states
+  const [deleteModal, setDeleteModal] = useState(false);
+  const [sendEmailModal, setSendEmailModal] = useState(false);
 
   const leadId = params.id as string;
 
@@ -181,10 +186,6 @@ export default function LeadDetailPage() {
   const handleDeleteLead = async () => {
     if (!lead) return;
     
-    if (!confirm('Are you sure you want to delete this lead? This action cannot be undone.')) {
-      return;
-    }
-
     try {
       await leadsAPI.delete(lead.id);
       toast.success('Lead deleted successfully');
@@ -192,6 +193,8 @@ export default function LeadDetailPage() {
     } catch (error: any) {
       console.error('Delete error:', error);
       toast.error(error.response?.data?.message || 'Failed to delete lead');
+    } finally {
+      setDeleteModal(false);
     }
   };
 
@@ -218,10 +221,6 @@ export default function LeadDetailPage() {
   const handleSendEmail = async () => {
     if (!lead || !emailContent || !lead.email) return;
 
-    if (!confirm('Are you sure you want to send this email?')) {
-      return;
-    }
-
     setEmailSending(true);
     try {
       const response = await outreachAPI.sendEmail(lead.id, {
@@ -244,6 +243,7 @@ export default function LeadDetailPage() {
       toast.error(error.response?.data?.message || 'Failed to send email');
     } finally {
       setEmailSending(false);
+      setSendEmailModal(false);
     }
   };
 
@@ -321,7 +321,7 @@ export default function LeadDetailPage() {
               <Button 
                 variant="outline" 
                 size="sm"
-                onClick={handleDeleteLead}
+                onClick={() => setDeleteModal(true)}
                 className="text-red-600 border-red-600 hover:bg-red-50"
               >
                 <Trash2 className="w-4 h-4 mr-2" />
@@ -736,21 +736,12 @@ export default function LeadDetailPage() {
                   {/* Action Buttons */}
                   <div className="flex gap-3 pt-2">
                     <Button
-                      onClick={handleSendEmail}
+                      onClick={() => setSendEmailModal(true)}
                       disabled={emailSending || !emailContent?.subject || !emailContent?.message}
                       className="bg-green-600 hover:bg-green-700 text-white"
                     >
-                      {emailSending ? (
-                        <>
-                          <RefreshCw className="w-4 h-4 mr-2 animate-spin" />
-                          Sending...
-                        </>
-                      ) : (
-                        <>
-                          <Send className="w-4 h-4 mr-2" />
-                          Send Email
-                        </>
-                      )}
+                      <Send className="w-4 h-4 mr-2" />
+                      Send Email
                     </Button>
                     
                     <Button
@@ -973,6 +964,37 @@ export default function LeadDetailPage() {
           </div>
         </div>
       </div>
+
+      {/* Confirmation Modals */}
+      <ConfirmationModal
+        isOpen={deleteModal}
+        onClose={() => setDeleteModal(false)}
+        onConfirm={handleDeleteLead}
+        title="Delete Lead"
+        message={`Are you sure you want to delete ${lead.firstName || lead.lastName 
+          ? `${lead.firstName || ''} ${lead.lastName || ''}`.trim()
+          : lead.email || 'this lead'
+        }? This action cannot be undone and will remove all associated data including email history and enrichment data.`}
+        type="danger"
+        confirmText="Delete Lead"
+        cancelText="Keep Lead"
+        loading={false}
+      />
+
+      <ConfirmationModal
+        isOpen={sendEmailModal}
+        onClose={() => setSendEmailModal(false)}
+        onConfirm={handleSendEmail}
+        title="Send Email"
+        message={emailContent ? 
+          `Are you sure you want to send the email "${emailContent.subject}" to ${lead?.email}? This email will be sent immediately.` :
+          'Are you sure you want to send this email?'
+        }
+        type="info"
+        confirmText="Send Email"
+        cancelText="Cancel"
+        loading={emailSending}
+      />
     </div>
   );
 }
